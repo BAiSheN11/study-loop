@@ -1,0 +1,60 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+  <title>Study Loop — Lecturer Meeting Notes</title>
+  <meta name="description" content="Turn lecturer meeting notes into improvement actions and review them at the next meeting." />
+  <meta name="theme-color" content="#4f46e5" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <meta name="apple-mobile-web-app-title" content="Study Loop" />
+  <!-- iOS Home Screen icon uses a PNG (iOS does not support SVG touch icons); generated from icon.svg -->
+  <link rel="apple-touch-icon" href="icon-180.png" />
+  <link rel="icon" type="image/svg+xml" href="icon.svg" />
+  <link rel="manifest" href="manifest.webmanifest" />
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+  <div class="app-shell">
+    <!-- ===== Sticky top bar ===== -->
+    <header class="topbar">
+      <div class="brand">
+        <img src="icon.svg" alt="" class="brand-mark" width="28" height="28" />
+        <div>
+          <h1>Study Loop</h1>
+          <p id="topbar-sub">Lecturer meeting notes</p>
+        </div>
+      </div>
+    </header>
+
+    <!-- ===== View container (rendered by app.js) ===== -->
+    <main id="view" class="view"></main>
+
+    <!-- ===== Bottom tab navigation (thumb-friendly) ===== -->
+    <nav class="tabbar" aria-label="Primary">
+      <a href="#/dashboard" class="tab" data-tab="dashboard">
+        <span class="tab-ic" aria-hidden="true">&#9673;</span><span class="tab-lb">Home</span>
+      </a>
+      <a href="#/meetings" class="tab" data-tab="meetings">
+        <span class="tab-ic" aria-hidden="true">&#9998;</span><span class="tab-lb">Notes</span>
+      </a>
+      <a href="#/plan" class="tab" data-tab="plan">
+        <span class="tab-ic" aria-hidden="true">&#10003;</span><span class="tab-lb">Plan</span>
+      </a>
+      <a href="#/checkins" class="tab" data-tab="checkins">
+        <span class="tab-ic" aria-hidden="true">&#8635;</span><span class="tab-lb">Check-ins</span>
+      </a>
+      <a href="#/settings" class="tab" data-tab="settings">
+        <span class="tab-ic" aria-hidden="true">&#9881;</span><span class="tab-lb">Backup</span>
+      </a>
+    </nav>
+  </div>
+
+  <!-- Lightweight toast for save/import feedback -->
+  <div id="toast" class="toast" role="status" aria-live="polite"></div>
+
+  <script src="app.js"></script>
+</body>
+</html>
