@@ -290,6 +290,20 @@ textarea { min-height: 92px; resize: vertical; }
 }
 .toast.show { opacity: 1; transform: translateX(-50%) translateY(0); }
 
+/* ===== Suggestion review rows ===== */
+.sug-card { padding: 14px 16px; }
+.sug-check {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 14px;
+  font-weight: 700;
+  margin-bottom: 10px;
+  color: var(--primary);
+}
+.sug-check input { width: 20px; height: 20px; flex: 0 0 auto; accent-color: var(--primary); }
+.sug-card .field { margin-bottom: 10px; }
+
 /* ===== Hidden native file input ===== */
 .visually-hidden {
   position: absolute; width: 1px; height: 1px;

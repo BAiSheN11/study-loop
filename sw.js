@@ -3,7 +3,7 @@
    localStorage, so only static shell files are cached. Bump CACHE
    version whenever shell files change so clients pick up updates. */
 
-var CACHE_VERSION = 'study-loop-v1';
+var CACHE_VERSION = 'study-loop-v2';
 var SHELL = [
   './',
   './index.html',

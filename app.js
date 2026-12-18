@@ -15,8 +15,27 @@
     meetings: 'Meeting notes by date',
     plan: 'Improvement actions',
     checkins: 'Progress history',
-    settings: 'Backup & storage'
+    settings: 'Backup & storage',
+    suggest: 'Review suggested actions'
   };
+
+  // ----- On-device auto-planning engine vocabulary -----
+  // Words/phrases that indicate a feedback point is an actionable instruction.
+  var ACTION_CUES = [
+    'should', 'must', 'need to', 'needs to', 'have to', 'has to', 'ought to',
+    'improve', 'fix', 'add', 'include', 'clarify', 'revise', 'rewrite', 'remove',
+    'reduce', 'increase', 'ensure', 'make sure', 'remember', 'avoid', 'consider',
+    'update', 'expand', 'strengthen', 'explain', 'provide', 'support', 'cite',
+    'review', 'practice', 'prepare', 'develop', 'reorganize', 'simplify', 'check',
+    'replace', 'incorporate', 'address', 'refine', 'complete', 'finish', 'define',
+    'justify', 'verify', 'submit', 'focus', 'align', 'integrate'
+  ];
+  // Weakness patterns that imply a corrective action even without an imperative.
+  var NEGATIVE_CUES = [
+    'missing', 'lacks', 'lack of', 'too vague', 'too weak', 'too long',
+    'unclear', 'weak', 'insufficient', 'not enough', 'no clear', 'vague',
+    'incomplete', 'hard to follow', 'confusing'
+  ];
 
   // ---------- State ----------
   var state = loadState();
@@ -81,10 +100,28 @@
     return Math.round((due - today) / 86400000);
   }
 
+  // Add whole days to a YYYY-MM-DD string (or today) and return YYYY-MM-DD.
+  function addDays(dateStr, n) {
+    var base;
+    if (dateStr) {
+      var p = dateStr.split('-');
+      base = new Date(Number(p[0]), Number(p[1]) - 1, Number(p[2]));
+    } else {
+      base = new Date();
+    }
+    base.setDate(base.getDate() + n);
+    return toDateInput(base);
+  }
+
   function esc(s) {
     return String(s == null ? '' : s)
       .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
       .replace(/"/g, '&quot;').replace(/'/g, '&#39;');
+  }
+
+  // Collapse a title to a comparable key for duplicate detection.
+  function normTitle(s) {
+    return String(s || '').toLowerCase().replace(/[^a-z0-9]/g, '');
   }
 
   function findMeeting(id) {
@@ -160,6 +197,7 @@
     if (name === 'plan') return renderPlan(route.rest[0]);
     if (name === 'checkins') return renderCheckins();
     if (name === 'settings') return renderSettings();
+    if (name === 'suggest') return renderSuggestions(route.rest[0]);
   }
 
   window.addEventListener('hashchange', render);
@@ -239,8 +277,10 @@
         + '<h3>' + esc(m.lecturer || 'Lecturer') + '</h3>'
         + (m.feedback ? '<div class="feedback-block">' + esc(m.feedback) + '</div>' : '<p class="muted">No feedback recorded</p>')
         + (m.question ? '<div class="question-block"><b>Next time:</b> ' + esc(m.question) + '</div>' : '')
+        + (m.nextMeetingDate ? '<p class="muted" style="margin-top:8px;">Next meeting: <b style="color:var(--ink)">' + esc(fmtDate(m.nextMeetingDate)) + '</b></p>' : '')
         + '<div class="badge-row"><span class="badge neutral">' + linked + ' linked action' + (linked === 1 ? '' : 's') + '</span></div>'
-        + '<div class="btn-row"><a class="btn btn-ghost btn-sm" href="#/meetings/' + encodeURIComponent(m.id) + '">Edit</a>'
+        + '<div class="btn-row"><a class="btn btn-primary btn-sm" href="#/suggest/' + encodeURIComponent(m.id) + '">Suggest actions</a>'
+        + '<a class="btn btn-ghost btn-sm" href="#/meetings/' + encodeURIComponent(m.id) + '">Edit</a>'
         + '<button class="btn btn-danger btn-sm" data-delete-meeting="' + esc(m.id) + '">Delete</button></div>'
         + '</div>';
     }).join('');
@@ -257,6 +297,7 @@
       + field('Lecturer', '<input type="text" name="lecturer" placeholder="Lecturer name" value="' + esc(m ? m.lecturer : '') + '">')
       + field('Feedback given', '<textarea name="feedback" placeholder="What did the lecturer say? Strengths, weaknesses, corrections...">' + esc(m ? m.feedback : '') + '</textarea>')
       + field('Question for next time', '<textarea name="question" placeholder="A question or point to review at the next meeting">' + esc(m ? m.question : '') + '</textarea>')
+      + field('Next meeting date (used for suggested due dates)', '<input type="date" name="nextMeetingDate" value="' + esc(m ? m.nextMeetingDate : '') + '">')
       + '<div class="btn-row"><button class="btn btn-primary" type="submit">' + (isEdit ? 'Save changes' : 'Save meeting') + '</button>'
       + '<a class="btn btn-ghost" href="#/meetings">Cancel</a></div>'
       + '</form>';
@@ -264,6 +305,183 @@
 
   function field(label, inner) {
     return '<label class="field"><span>' + label + '</span>' + inner + '</label>';
+  }
+
+  // ============================================================
+  // AUTO-PLANNING ENGINE (runs fully on-device, no network)
+  // ============================================================
+
+  // Split feedback into candidate text units. Bullet/numbered lists are
+  // treated as units; plain paragraphs are split into sentences.
+  function feedbackUnits(text) {
+    var raw = String(text || '').replace(/\r\n/g, '\n').trim();
+    if (!raw) return [];
+    var units = [];
+
+    if (raw.indexOf('\n') !== -1) {
+      var lines = raw.split('\n');
+      lines.forEach(function (line) {
+        var clean = line.trim()
+          .replace(/^[-*•●◦‣]+\s*/, '')          // dash/bullet markers
+          .replace(/^\d+[.)]\s*/, '');             // numbered markers
+        if (clean) units.push(clean);
+      });
+    } else {
+      var parts = raw.match(/[^.!?]+[.!?]?/g) || [];
+      parts.forEach(function (s) {
+        var clean = s.trim();
+        if (clean) units.push(clean);
+      });
+    }
+    return units;
+  }
+
+  function hasCue(text, cues) {
+    var lower = text.toLowerCase();
+    for (var i = 0; i < cues.length; i++) {
+      if (lower.indexOf(cues[i]) !== -1) return true;
+    }
+    return false;
+  }
+
+  // Final polish: capitalize, drop trailing punctuation, truncate.
+  function finalizeTitle(t) {
+    t = t.trim().replace(/[.,;:!?]+$/, '').trim();
+    if (!t) return '';
+    t = t.charAt(0).toUpperCase() + t.slice(1);
+    if (t.length > 80) {
+      t = t.slice(0, 79);
+      var cut = t.lastIndexOf(' ');
+      if (cut > 40) t = t.slice(0, cut);
+    }
+    return t;
+  }
+
+  // Strip weak subjects/modals so the title starts with a real verb.
+  function cleanTitle(unit, negativeHit) {
+    var t = unit.trim();
+    var m;
+
+    // Dedicated rewrites for common weakness sentence shapes (run first,
+    // while the subject of the sentence is still intact).
+    if ((m = t.match(/^(.*?)\s+lacks?\s+(.*)$/i))) {
+      var obj = m[2].replace(/[.,;:!?]+$/, '').trim();
+      var subjL = m[1].trim().replace(/^The\s+/i, 'the ');
+      if (!/^the\s+/i.test(subjL)) subjL = 'the ' + subjL;
+      return finalizeTitle('Add ' + obj + ' to ' + subjL);
+    }
+    if ((m = t.match(/^(.*?)\s+(?:is|are|seems?)\s+(too\s+\w+|unclear|vague|weak|confusing|incomplete|hard to follow)\b.*$/i))) {
+      var verb = /vague|unclear|confusing|hard/.test(m[2].toLowerCase()) ? 'Clarify ' : 'Strengthen ';
+      var subjI = m[1].trim().replace(/^The\s+/i, 'the ');
+      if (!/^the\s+/i.test(subjI)) subjI = 'the ' + subjI;
+      return finalizeTitle(verb + subjI);
+    }
+    if ((m = t.match(/^missing\s+(.*)$/i))) {
+      return finalizeTitle('Provide ' + m[1]);
+    }
+
+    // Strip person subjects and weak modals (but keep real subjects like
+    // "the conclusion" — the weakness rewrites above handle those).
+    var starter = /^(please|you|i|we|they|he|she|your)\s+/i;
+    var modal = /^(really|just|also|still|then|need|needs|should|must|have|has|ought|to|will|would|could|can|try|tried|want|wanted)\s+(to\s+)?/i;
+    for (var i = 0; i < 4; i++) {
+      var before = t;
+      t = t.replace(starter, '').replace(modal, '');
+      if (t === before) break;
+    }
+
+    // "make sure (that) ..." becomes an explicit Ensure action.
+    t = t.replace(/^make\s+sure\s+(that\s+)?/i, 'Ensure ');
+
+    t = t.replace(/[.,;:!?]+$/, '').trim();
+
+    // Remaining negative patterns without a clear verb get a corrective verb.
+    if (negativeHit && !hasCue(t, ACTION_CUES)) {
+      if (/^(no|lack of)/i.test(t)) t = 'Provide ' + t.replace(/^(no|lack of)\s+/i, '');
+      else t = 'Improve ' + t;
+    }
+    return finalizeTitle(t);
+  }
+
+  // Build suggestion candidates for a meeting. Returns objects shaped
+  // like actions but ephemeral, with an acceptance flag for the review UI.
+  function buildSuggestions(meeting) {
+    var units = feedbackUnits(meeting.feedback);
+    var seen = {};
+    var suggestions = [];
+
+    // Default due date: next meeting if set and still in the future,
+    // otherwise one week after the meeting (or one week from today).
+    var defaultDue = null;
+    if (meeting.nextMeetingDate && daysUntil(meeting.nextMeetingDate) >= 0) {
+      defaultDue = meeting.nextMeetingDate;
+    } else {
+      var fallback = addDays(meeting.date, 7);
+      defaultDue = daysUntil(fallback) >= 0 ? fallback : addDays(null, 7);
+    }
+
+    units.forEach(function (unit) {
+      if (unit.length < 10 || !/[a-zA-Z]/.test(unit)) return;
+      if (unit.trim().indexOf('?') === unit.trim().length - 1) return; // questions belong elsewhere
+
+      var actionHit = hasCue(unit, ACTION_CUES);
+      var negativeHit = hasCue(unit, NEGATIVE_CUES);
+      var isListLine = /^[-*•●◦‣]|\n/.test(unit) || unit !== unit.replace(/^\d+[.)]\s*/, '');
+      if (!actionHit && !negativeHit && !isListLine) return;
+
+      var title = cleanTitle(unit, negativeHit);
+      if (!title) return;
+      var key = normTitle(title);
+
+      // Dedupe within this scan and against actions already in the plan.
+      if (seen[key]) return;
+      var already = state.actions.some(function (a) { return normTitle(a.title) === key; });
+      if (already) return;
+      seen[key] = true;
+
+      suggestions.push({
+        title: title,
+        dueDate: defaultDue,
+        successCheck: 'Lecturer confirms improvement at the next meeting'
+      });
+    });
+    return suggestions;
+  }
+
+  // ============================================================
+  // VIEW: Suggestion review (accept / edit / discard before planning)
+  // ============================================================
+  function renderSuggestions(meetingId) {
+    var meeting = findMeeting(meetingId);
+    if (!meeting) { navigate('meetings'); return; }
+    var suggestions = buildSuggestions(meeting);
+
+    if (!suggestions.length) {
+      viewEl.innerHTML =
+        '<div class="empty"><span class="big">&#128161;</span>No new action candidates found in this feedback. Add more detail (or use bullet points) and re-scan, or create an action manually.</div>'
+        + '<div class="btn-row" style="margin-top:14px;">'
+        + '<a class="btn btn-ghost" href="#/meetings/' + encodeURIComponent(meeting.id) + '">Edit note</a>'
+        + '<a class="btn btn-primary" href="#/plan/new">Manual action</a></div>';
+      return;
+    }
+
+    var html = '<p class="muted" style="margin-top:0;">The app found ' + suggestions.length
+      + ' candidate action' + (suggestions.length === 1 ? '' : 's') + ' in your feedback. Uncheck any to discard, edit titles or dates, then add them to the plan.</p>';
+    html += '<form data-suggest-form="' + esc(meeting.id) + '">';
+
+    suggestions.forEach(function (s, i) {
+      html += '<div class="card sug-card">'
+        + '<label class="sug-check"><input type="checkbox" name="acc' + i + '" checked> <span>Use this action</span></label>'
+        + field('Action', '<input type="text" name="title' + i + '" value="' + esc(s.title) + '" required>')
+        + field('Due date', '<input type="date" name="due' + i + '" value="' + esc(s.dueDate) + '">')
+        + field('Success check', '<input type="text" name="check' + i + '" value="' + esc(s.successCheck) + '">')
+        + '</div>';
+    });
+
+    html += '<input type="hidden" name="count" value="' + suggestions.length + '">'
+      + '<div class="btn-row"><button class="btn btn-primary" type="submit">Add selected to plan</button>'
+      + '<a class="btn btn-ghost" href="#/meetings">Skip</a></div></form>';
+    viewEl.innerHTML = html;
   }
 
   // ============================================================
@@ -493,10 +711,13 @@
       e.preventDefault();
       var mv = formValues(form);
       var editId = form.getAttribute('data-meeting-form');
+      var targetId;
       if (editId === 'new') {
+        targetId = uid('mtg');
         state.meetings.push({
-          id: uid('mtg'), date: mv.date, course: mv.course.trim(),
+          id: targetId, date: mv.date, course: mv.course.trim(),
           lecturer: mv.lecturer.trim(), feedback: mv.feedback, question: mv.question,
+          nextMeetingDate: mv.nextMeetingDate || null,
           createdAt: new Date().toISOString()
         });
         toast('Meeting saved');
@@ -504,11 +725,42 @@
         var m = findMeeting(editId);
         if (m) {
           m.date = mv.date; m.course = mv.course.trim(); m.lecturer = mv.lecturer.trim();
-          m.feedback = mv.feedback; m.question = mv.question; m.updatedAt = new Date().toISOString();
+          m.feedback = mv.feedback; m.question = mv.question;
+          m.nextMeetingDate = mv.nextMeetingDate || null;
+          m.updatedAt = new Date().toISOString();
         }
+        targetId = editId;
         toast('Changes saved');
       }
-      saveState(); navigate('meetings');
+      saveState();
+      // Auto-plan: go straight to the review screen for accepted candidates.
+      var candidates = buildSuggestions(findMeeting(targetId));
+      navigate(candidates.length ? 'suggest/' + targetId : 'meetings');
+      return;
+    }
+
+    if (form.hasAttribute('data-suggest-form')) {
+      e.preventDefault();
+      var sv = formValues(form);
+      var meetingId = form.getAttribute('data-suggest-form');
+      var total = Number(sv.count || 0);
+      var added = 0;
+      for (var ix = 0; ix < total; ix++) {
+        if (!sv['acc' + ix]) continue;                       // discarded
+        var title = (sv['title' + ix] || '').trim();
+        if (!title) continue;
+        state.actions.push({
+          id: uid('act'), title: title,
+          dueDate: sv['due' + ix] || null,
+          successCheck: (sv['check' + ix] || '').trim(),
+          meetingId: meetingId, status: 'open',
+          createdAt: new Date().toISOString(), doneAt: null
+        });
+        added++;
+      }
+      saveState();
+      toast(added ? added + ' action' + (added === 1 ? '' : 's') + ' added to plan' : 'No actions added');
+      navigate('plan');
       return;
     }
 
@@ -549,7 +801,14 @@
   function formValues(form) {
     var out = {};
     Array.prototype.forEach.call(form.elements, function (el) {
-      if (el.name) out[el.name] = el.value;
+      if (!el.name) return;
+      if (el.type === 'checkbox') {
+        out[el.name] = el.checked;          // boolean, not the static "on" value
+      } else if (el.type === 'radio') {
+        if (el.checked) out[el.name] = el.value;
+      } else {
+        out[el.name] = el.value;
+      }
     });
     return out;
   }
